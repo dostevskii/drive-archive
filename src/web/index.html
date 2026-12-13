@@ -391,8 +391,11 @@ function paintSearch() {
   const col = width(prompt_()) + width(shownValue(value.slice(0, at)));
   el.cursor.style.left = `${col}ch`;
 
-  el.cursor.classList.toggle('hidden', !state.insert);
-  el.cursor.classList.toggle('blink', state.insert);
+  // 커서는 입력칸이 진짜 키보드 포커스를 가질 때만 깜빡인다. 페이지가 포커스를 못 받은
+  // 채(주소창 등) 커서만 깜빡이면 입력되는 것처럼 보이는데 글자가 들어가지 않는다.
+  const live = state.insert && document.activeElement === el.keeper && document.hasFocus();
+  el.cursor.classList.toggle('hidden', !live);
+  el.cursor.classList.toggle('blink', live);
 }
 
 /* ── 비밀번호 ──────────────────────────────────────── */
@@ -410,6 +413,7 @@ function showGate(note) {
   el.keeper.value = '';
   paintList(); paintMore();   // 이전 목록을 DOM에서도 지운다. 가려 두는 것으로는 게이트의 의도에 못 미친다
   el.where.textContent = note || '';
+  el.where.classList.remove('off');   // 게이트 안내는 흐리게 두지 않는다
   setInsert(true);
   paintSearch();
 }
@@ -420,7 +424,11 @@ function leaveGate() {
   document.body.classList.remove('gate');
   el.keeper.value = '';
   el.where.textContent = '';
+  // 하드 목록이 오기까지 잠시 걸린다(전체 항목 집계). 그동안 빈 칸 대신 알린다.
+  state.rows = [];
+  state.note = 'LOADING...';
   fitList();   // 게이트 동안 재지 못한 목록 높이를 이제 잰다
+  paintList();
   paintSearch();
   loadDrives();
 }
@@ -562,6 +570,8 @@ function paintMore() {
 /** 선택된 항목이 어디에 있는지 하단에 알린다. 이 도구의 존재 이유다. */
 function paintWhere() {
   const row = state.rows[state.sel];
+  // 연결 안 된 하드를 고르면 하단 줄도 목록의 그 줄처럼 흐리게 한다.
+  el.where.classList.toggle('off', !!row && state.kind === 'drive' && !row.connected);
   if (!row) { el.where.textContent = ''; return; }
 
   if (state.kind === 'drive') {
@@ -805,10 +815,22 @@ el.keeper.addEventListener('compositionend',  () => { composing = false; onInput
 el.keeper.addEventListener('input', () => { if (!composing) onInput(); paintSearch(); });
 el.keeper.addEventListener('click', paintSearch);
 
+el.keeper.addEventListener('focus', paintSearch);
+el.keeper.addEventListener('blur', paintSearch);
+// 창이 포커스를 받으면(창을 누르거나 Alt+Tab으로 돌아오면) 바로 입력을 받는다.
+window.addEventListener('focus', () => { if (state.insert && !COARSE) el.keeper.focus(); paintSearch(); });
+window.addEventListener('blur', paintSearch);
+
 document.addEventListener('keydown', e => {
   // 한글 조합 중에는 어떤 키도 가로채지 않는다. 조합이 깨진다.
   if (composing || e.isComposing) return;
   if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+  // 입력 상태인데 포커스가 입력칸 밖에 있으면 글자 키를 입력칸으로 끌어온다.
+  // keydown 중에 포커스를 옮기면 그 키의 글자가 옮긴 칸에 들어간다.
+  if (state.insert && document.activeElement !== el.keeper && (e.key.length === 1 || e.key === 'Backspace')) {
+    el.keeper.focus();
+  }
 
   const move = d => { e.preventDefault(); select(state.sel + d); };
 
@@ -876,6 +898,7 @@ async function boot() {
 tick();
 setInterval(tick, 1000);
 fitList();
+state.note = 'LOADING...';   // 세션이 살아 있으면 목록이 오기까지 이 글자가 보인다
 paintAll();
 boot();
 el.keeper.focus();
