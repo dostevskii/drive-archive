@@ -89,13 +89,13 @@ Only names, paths, sizes, and modification dates are recorded. The database stay
 |---|---|
 | OS | **Windows 11 only** |
 | File system | No restriction (see below) |
-| Connection | USB |
+| Connection | USB external drives and SSDs (memory cards and cameras excluded) |
 
 This program was built on Windows 11 and runs only there. Windows 10 and earlier, macOS, and Linux are not supported.
 
 ### File systems
 
-The file system does not matter. **If the drive gets a letter in Windows Explorer, it gets indexed.**
+The file system does not matter. **If the drive gets a letter in Windows Explorer, it gets indexed.** The exception is memory cards and capture devices plugged in over USB, such as cameras, action cams and smartwatches: volumes reported as removable media, or with a camera-made `DCIM`, `M4ROOT` or `AVF_INFO` folder at the root.
 
 Formats Windows reads out of the box:
 
@@ -243,6 +243,7 @@ Task Scheduler catches the event ──▶ runs drive-archive.exe sync
                                         │
                                         ▼
                               Picks out USB-attached volumes
+                        (memory cards and cameras excluded)
                           (drives identified by volume serial)
                                         │
                                         ▼
