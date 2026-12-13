@@ -262,6 +262,11 @@ mod tests {
         fs::create_dir(&locked).unwrap();
         fs::write(locked.join("안.txt"), b"x").unwrap();
         let _guard = DenyList::new(&locked);
+        // 관리자 토큰으로 돌면 거부가 먹히지 않는다(2026-12-13 관찰). 그때는 시험이 성립하지 않는다.
+        if std::fs::read_dir(&locked).is_ok() {
+            eprintln!("목록 읽기 거부가 걸리지 않는 환경이라 건너뜀(관리자 토큰 등)");
+            return;
+        }
 
         let r = scan_root(&tmp.path().to_string_lossy()).unwrap();
 

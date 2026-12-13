@@ -159,11 +159,9 @@ pub fn disk_number(letter: char) -> Option<u32> {
     ok.then_some(num.DeviceNumber)
 }
 
-/// 볼륨이 USB로 연결되어 있는지 확인한다.
-fn is_usb(letter: char) -> bool {
-    let Some(handle) = open_volume(letter) else {
-        return false;
-    };
+/// 볼륨이 USB로 연결되어 있으면 이동식 미디어인지를 준다. USB가 아니면 `None`.
+fn usb_removable(letter: char) -> Option<bool> {
+    let handle = open_volume(letter)?;
 
     let query = STORAGE_PROPERTY_QUERY {
         PropertyId: StorageDeviceProperty,
@@ -193,12 +191,38 @@ fn is_usb(letter: char) -> bool {
     }
 
     if !ok || (returned as usize) < size_of::<STORAGE_DEVICE_DESCRIPTOR>() {
-        return false;
+        return None;
     }
 
     // 바이트 버퍼는 구조체의 정렬을 보장하지 않으므로 참조로 바꾸지 않고 복사해 읽는다.
     let desc = unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const STORAGE_DEVICE_DESCRIPTOR) };
-    desc.BusType == BusTypeUsb
+    (desc.BusType == BusTypeUsb).then_some(desc.RemovableMedia)
+}
+
+/// 카메라가 카드 루트에 만드는 폴더. DCF 표준의 `DCIM`, 소니의 `M4ROOT`·`AVF_INFO`.
+///
+/// 2026-12 인덱스의 카드 23장은 모두 이 중 하나를 가졌고, 외장하드 9개는 하나도 없었다.
+const CAMERA_ROOT_DIRS: &[&str] = &["DCIM", "M4ROOT", "AVF_INFO"];
+
+/// 메모리카드나 카메라 같은 촬영 장치인가. 이런 볼륨은 인덱싱하지 않는다.
+///
+/// 카메라에서 포맷할 때마다 시리얼이 바뀌어 같은 카드가 새 하드로 계속 쌓였다
+/// (OsmoNano 5개, Pocket4P 3개). 촬영 직후 옮겨 담는 매체라 "어느 하드에 있는지"를
+/// 찾는 데는 잡음이다.
+///
+/// 이동식 미디어는 카드리더·카메라 직결·스마트워치 등이다. 고속 카드리더(PGYTECH)는
+/// 카드를 고정 디스크로 보고하므로 루트의 카메라 폴더로 한 번 더 가린다.
+fn is_camera_media(removable: bool, root: &std::path::Path) -> bool {
+    if removable {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().to_string();
+        CAMERA_ROOT_DIRS.iter().any(|d| d.eq_ignore_ascii_case(&name))
+    })
 }
 
 /// 지금 연결된 외장 볼륨을 모두 찾는다.
@@ -219,7 +243,10 @@ pub fn list_external_volumes() -> Vec<Volume> {
         let Some((serial, label, fs)) = volume_info(letter) else {
             continue;
         };
-        if !is_usb(letter) {
+        let Some(removable) = usb_removable(letter) else {
+            continue;
+        };
+        if is_camera_media(removable, std::path::Path::new(&format!("{letter}:\\"))) {
             continue;
         }
 
@@ -291,6 +318,37 @@ mod tests {
     fn 논리_드라이브에는_시스템_드라이브가_포함된다() {
         // 어떤 Windows 시스템에도 부팅 드라이브는 존재한다.
         assert!(!logical_drive_letters().is_empty());
+    }
+
+    fn root_with(dirs: &[&str]) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        for d in dirs {
+            std::fs::create_dir(tmp.path().join(d)).unwrap();
+        }
+        tmp
+    }
+
+    /// 카드리더·카메라 직결은 이동식 미디어로 보고된다(디스크 도착 이벤트 Characteristics 실측).
+    #[test]
+    fn 이동식_미디어는_카메라_카드로_본다() {
+        let tmp = root_with(&["작업"]);
+        assert!(is_camera_media(true, tmp.path()));
+    }
+
+    /// PGYTECH 같은 고속 카드리더는 카드를 고정 디스크로 보고한다. 루트의 카메라 폴더로 가린다.
+    #[test]
+    fn 루트에_카메라_폴더가_있으면_카드로_본다() {
+        for dirs in [&["DCIM", "MISC"][..], &["AVF_INFO", "PRIVATE"], &["M4ROOT", "PRIVATE", "SONY"]] {
+            let tmp = root_with(dirs);
+            assert!(is_camera_media(false, tmp.path()), "{dirs:?}");
+        }
+    }
+
+    #[test]
+    fn 외장하드는_카드로_보지_않는다() {
+        // 실제 인덱스의 외장하드 루트에서 가져온 이름들
+        let tmp = root_with(&[".dropbox.device", "Company Works", "Portfolio", "LR", "TRAVEL", "Sony ZV-1"]);
+        assert!(!is_camera_media(false, tmp.path()));
     }
 
     #[test]
